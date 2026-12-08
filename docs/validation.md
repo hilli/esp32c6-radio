@@ -65,6 +65,19 @@ events failed the captured-fixture test; and moving the native bridge into XIP
 produced real linked ELF/bin images that the SRAM verifier rejected. Compiler
 or unapplied-patch failures were not counted as mutation results.
 
+## Cache-off control-flow verifier scope
+
+The host image checker decodes RV32C `C.BEQZ`/`C.BNEZ` as well as ordinary
+conditional branches and checks both taken and fallthrough destinations.
+SRAM destinations must remain inside the verified flash-bridge functions;
+ROM destinations must remain in the existing executable ROM range. Misaligned,
+out-of-RV32, truncated and selected reserved/unsupported encodings are rejected.
+Literal instruction tests cover signed offsets and executable/closure edges.
+
+This is a static control-transfer check, not a complete instruction or data-flow
+proof. It does not qualify opaque ROM routines, hardware execution, storage
+durability or any experimental flash profile.
+
 ## Measured linked C6 images
 
 Bytes, as checked from the actual ELF/bin pairs:
