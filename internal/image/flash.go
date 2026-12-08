@@ -88,7 +88,7 @@ func checkFlashBridge(f *elf.File, symbols []elf.Symbol) error {
 func signed(value uint32, bits uint) int64 { return int64(int32(value<<(32-bits)) >> (32 - bits)) }
 func target(pc uint64, offset int64) error {
 	address := uint64(int64(pc) + offset)
-	if !executableMemory(address) {
+	if pc > 0xffffffff || address > 0xffffffff || address&1 != 0 || !executableMemory(address) {
 		return fmt.Errorf("cache-off control transfer to %#x", address)
 	}
 	return nil
@@ -117,6 +117,9 @@ func closedTarget(pc uint64, offset int64, functions []elf.Symbol) error {
 }
 
 func checkRVControlClosure(code []byte, base uint64, functions []elf.Symbol) error {
+	if base&1 != 0 || base > 0xffffffff || uint64(len(code)) > 0x100000000-base {
+		return fmt.Errorf("invalid RV32 instruction range")
+	}
 	var previous uint32
 	var previousPC uint64
 	for off := 0; off < len(code); {
@@ -127,16 +130,25 @@ func checkRVControlClosure(code []byte, base uint64, functions []elf.Symbol) err
 		half := binary.LittleEndian.Uint16(code[off:])
 		if half&3 != 3 {
 			funct := half >> 13
+			quadrant := half & 3
+			if half == 0 || half == 0xffff ||
+				(quadrant == 0 && (funct == 4 || funct == 1 || funct == 3 || funct == 5 || funct == 7 || funct == 0 && half&0x1fe0 == 0)) ||
+				(quadrant == 2 && (funct == 1 || funct == 3 || funct == 5 || funct == 7 || funct == 2 && half>>7&31 == 0)) {
+				return fmt.Errorf("reserved/unsupported RV32C instruction at %#x", pc)
+			}
 			if half&3 == 1 && (funct == 1 || funct == 5) {
 				imm := uint32((half>>12&1)<<11 | (half>>11&1)<<4 | (half>>9&3)<<8 | (half>>8&1)<<10 | (half>>7&1)<<6 | (half>>6&1)<<7 | (half>>3&7)<<1 | (half>>2&1)<<5)
 				if err := closedTarget(pc, signed(imm, 12), functions); err != nil {
 					return err
 				}
-				if half&3 == 1 && (funct == 6 || funct == 7) {
-					imm := uint32((half>>12&1)<<8 | (half>>10&3)<<3 | (half>>5&3)<<6 | (half>>3&3)<<1 | (half>>2&1)<<5)
-					if err := closedTarget(pc, signed(imm, 9), functions); err != nil {
-						return err
-					}
+			}
+			if half&3 == 1 && (funct == 6 || funct == 7) {
+				imm := uint32((half>>12&1)<<8 | (half>>10&3)<<3 | (half>>5&3)<<6 | (half>>3&3)<<1 | (half>>2&1)<<5)
+				if err := closedTarget(pc, signed(imm, 9), functions); err != nil {
+					return err
+				}
+				if err := closedTarget(pc, 2, functions); err != nil {
+					return err
 				}
 			}
 			if half&0xf07f == 0x8002 || half&0xf07f == 0x9002 {
@@ -153,6 +165,9 @@ func checkRVControlClosure(code []byte, base uint64, functions []elf.Symbol) err
 			return fmt.Errorf("truncated RV32 instruction")
 		}
 		word := binary.LittleEndian.Uint32(code[off:])
+		if half&0x1f == 0x1f {
+			return fmt.Errorf("unsupported long RV instruction at %#x", pc)
+		}
 		op := word & 0x7f
 		if op == 0x6f {
 			imm := (word>>31)<<20 | (word>>12&255)<<12 | (word>>20&1)<<11 | (word>>21&1023)<<1
@@ -161,12 +176,21 @@ func checkRVControlClosure(code []byte, base uint64, functions []elf.Symbol) err
 			}
 		}
 		if op == 0x63 {
+			if funct := word >> 12 & 7; funct == 2 || funct == 3 {
+				return fmt.Errorf("reserved RV branch at %#x", pc)
+			}
 			imm := (word>>31)<<12 | (word>>7&1)<<11 | (word>>25&63)<<5 | (word>>8&15)<<1
 			if err := closedTarget(pc, signed(imm, 13), functions); err != nil {
 				return err
 			}
+			if err := closedTarget(pc, 4, functions); err != nil {
+				return err
+			}
 		}
 		if op == 0x67 {
+			if word>>12&7 != 0 {
+				return fmt.Errorf("reserved JALR at %#x", pc)
+			}
 			rd, rs := word>>7&31, word>>15&31
 			if !(rd == 0 && rs == 1 && word>>20 == 0) {
 				if previous&0x7f != 0x17 || previous>>7&31 != rs {
