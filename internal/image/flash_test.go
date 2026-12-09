@@ -40,13 +40,17 @@ func TestFlashControlProofRejectsXIPAndIndirect(t *testing.T) {
 
 func TestFlashBridgeChecksConditionalClosure(t *testing.T) {
 	for _, tc := range []struct {
-		name string
-		code []byte
-		bad  bool
+		name   string
+		code   []byte
+		bad    bool
+		shared bool
 	}{
-		{"taken-escape", []byte{0x11, 0xc0, 0x82, 0x80}, true},
-		{"fallthrough-escape", []byte{0x01, 0xc0}, true},
-		{"both-edges-inside", []byte{0x01, 0xc0, 0x82, 0x80}, false},
+		{"taken-escape", []byte{0x11, 0xc0, 0x82, 0x80}, true, false},
+		{"fallthrough-escape", []byte{0x01, 0xc0}, true, false},
+		{"both-edges-inside", []byte{0x01, 0xc0, 0x82, 0x80}, false, false},
+		{"shared-taken-escape", []byte{0x11, 0xc0, 0x82, 0x80}, true, true},
+		{"shared-fallthrough-escape", []byte{0x01, 0xc0}, true, true},
+		{"shared-both-edges-inside", []byte{0x01, 0xc0, 0x82, 0x80}, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// Minimal synthetic ELF32: one SRAM function and an empty
@@ -83,6 +87,9 @@ func TestFlashBridgeChecksConditionalClosure(t *testing.T) {
 			}
 			defer f.Close()
 			fn := elf.Symbol{Name: "c6_flash_mutate", Value: ramBase, Size: uint64(len(tc.code)), Section: 1, Info: byte(elf.STT_FUNC)}
+			if tc.shared {
+				fn.Name = "c6_shared_v2_flash_mutate"
+			}
 			err = checkFlashBridge(f, []elf.Symbol{fn})
 			if (err != nil) != tc.bad {
 				t.Fatalf("bridge conditional closure: got %v, want rejection %v", err, tc.bad)

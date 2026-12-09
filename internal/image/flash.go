@@ -4,6 +4,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"strings"
 )
 
 func executableMemory(address uint64) bool {
@@ -13,7 +14,7 @@ func executableMemory(address uint64) bool {
 func checkFlashBridge(f *elf.File, symbols []elf.Symbol) error {
 	var functions []elf.Symbol
 	for _, s := range symbols {
-		if s.Name == "c6_flash_mutate" || s.Name == "c6_flash_ready" || s.Name == "ram_range" || s.Name == "c6_flash_device_id" {
+		if strings.HasPrefix(s.Name, "c6_flash_") || strings.HasPrefix(s.Name, "c6_shared_v2_flash_") || s.Name == "ram_range" {
 			if s.Section == elf.SHN_UNDEF {
 				continue
 			}
@@ -28,7 +29,7 @@ func checkFlashBridge(f *elf.File, symbols []elf.Symbol) error {
 	}
 	foundEntry := false
 	for _, fn := range functions {
-		if fn.Name == "c6_flash_mutate" {
+		if fn.Name == "c6_flash_mutate" || fn.Name == "c6_shared_v2_flash_mutate" {
 			foundEntry = true
 		}
 	}
